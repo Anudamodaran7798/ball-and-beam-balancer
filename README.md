@@ -1,29 +1,35 @@
 # Ball-and-Beam Balancer
 
-I used position feedback to correct a rolling ball by varying the angle of a motorized beam.
+On our NYU prototype the ball kept overshooting the 70 mm target. I integrated the position sensor, Arduino Mega and linear actuator, then tuned two sets of PD gains so the beam would make smaller corrections near the target.
 
-**PD example + wiring diagram** · Python · CSV + PNG
+[Arduino Mega sketch](BallAndBeam/BallAndBeam.ino) · [Control law](BallAndBeam/BeamControl.h) · [Watch the prototype](https://anu-kumarakurup-robotics.mortyyy.chatgpt.site/#project-beam) · [Project brief](https://anu-kumarakurup-robotics.mortyyy.chatgpt.site/files/ball-and-beam-balancer.pdf)
 
-[Project gallery](https://anu-kumarakurup-robotics.mortyyy.chatgpt.site/#project-beam) · [Project brief (PDF)](https://anu-kumarakurup-robotics.mortyyy.chatgpt.site/files/ball-and-beam-balancer.pdf)
+<img src="preview.jpg" alt="Orange ball on the pivoting beam during a bench test" width="420">
 
-<img src="preview.jpg" width="640" alt="Physical prototype">
+## When the gains change
 
-A linear actuator tilts one end of a printed beam. The Arduino Mega estimates ball position from an infrared sensor, compares it to the target, and commands the motor driver. The physical project also used a rotary encoder at the pivot.
+Every 10 ms the controller blends the latest infrared reading with the previous filtered value in equal parts. I calibrated the sensor with `x = 0.37478 − 0.0006576 × filteredADC` in meters. The controller estimates velocity from consecutive positions. The pivot encoder records angle separately.
 
-My role on the team was integrating the controller with the physical hardware. The team used larger proportional and derivative gains for recovery far from the target and lower gains near it to reduce overshoot.
+| Absolute distance from the target | Kp | Kd |
+| --- | ---: | ---: |
+| 50 mm or less | 1.5 | 4.0 |
+| Over 50 mm | 2.5 | 5.0 |
 
-## Try the reported gains
+At 40 mm from the target the controller uses the lower gains. If the ball is still moving fast as it crosses the target, the velocity term can request braking. The controller stops inside 18 mm when speed is below 10 mm/s. It also suppresses commands smaller than 0.04 in magnitude and limits demand to ±0.70.
 
-Keep `gain_schedule.py` and `gains.csv` together and run `python3 gain_schedule.py` with Python 3.9 or later. The script evaluates this control law for a sequence of synthetic samples.
+## Read the serial trace
 
-`command = Kp × position error + Kd × rate of change of error`
+Open `BallAndBeam/BallAndBeam.ino` with its header alongside it. The sketch reconstructs the December 2025 controller from the project code and notes. The Sharp sensor uses A0, the L298N uses D5 for PWM and D22/D23 for direction, and the encoder uses D2/D3.
 
-The CSV contains both gain pairs from the controller design section of the team’s *Planar Rotating Platform* report (NYU, December 2025). The standalone Python example is a reconstruction. The report did not specify the switching threshold, so the example uses a configurable boundary of 0.02 in the same arbitrary units as the sample errors. The output is an unscaled control value. Hardware commands and measured responses are outside this example.
+At 115200 baud compare `request_pwm` with `applied_pwm`. **Drive is disabled by default.** The optional bench mode adds a one-second arm window, a 64/255 output cap and an idle cycle before reversal. Those checks are new. Verify polarity, calibration, independent travel limits and a power cutoff before any powered test.
 
-Compare the two terms in the third sample. With error 0.01 and error rate −0.01, the derivative term outweighs the proportional term. The controller can request braking before the ball reaches the target.
+![Electrical path from infrared sensor through the Arduino and H-bridge to the actuator](electrical-path.png)
 
-## Electrical integration
+## Run the tests without hardware
 
-The team report documents the sensor, controller, driver and actuator connections.
+```sh
+g++ -std=c++11 tests/control_test.cpp -o /tmp/beam-monitor && /tmp/beam-monitor
+g++ -std=c++11 -DBEAM_ENABLE_DRIVE=1 tests/control_test.cpp -o /tmp/beam-bench && /tmp/beam-bench
+```
 
-![Electrical integration diagram](electrical-path.png)
+The [tests](tests/control_test.cpp) exercise the sketch with simulated inputs. [gain_schedule.py](gain_schedule.py) isolates the P and D terms using the [team report’s gains](gains.csv).

@@ -33,11 +33,11 @@ def schedule(error, error_rate, boundary, gains):
 
 if __name__ == "__main__":
     coefficients = load_gains()
-    # Synthetic samples and boundary. The project report gives the gains
-    # but does not specify the near/far switching threshold.
+    # Sample errors in m and rates in m/s. The 50 mm switch matches the Arduino.
+    # This isolates P + D before the quiet zone, output deadband and saturation.
     samples = [(0.06, 0.0), (0.04, -0.01), (0.01, -0.01),
                (0.0, 0.0), (-0.01, 0.01), (-0.04, 0.0)]
     print("  error   rate   region     P + D")
     for error, rate in samples:
-        region, command = schedule(error, rate, 0.02, coefficients)
+        region, command = schedule(error, rate, 0.05, coefficients)
         print(f"{error:7.2f} {rate:6.2f}   {region:<6} {command:8.3f}")
