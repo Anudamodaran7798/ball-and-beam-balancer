@@ -1,138 +1,64 @@
-// Arduino Mega 2560 | ball-and-beam controller reconstruction
-// Default: observe the control calculation with the L298N disabled.
-// Verify travel limits, independent power cutoff, polarity and the
-// sensor calibration before bench operation. ENA must be driven by D5,
-// with the enable jumper removed. Software timing cannot stop a hung MCU.
-
-#include "BeamControl.h"
-
-#ifndef BEAM_ENABLE_DRIVE
-#define BEAM_ENABLE_DRIVE 0
-#endif
-static_assert(BEAM_ENABLE_DRIVE == 0 || BEAM_ENABLE_DRIVE == 1,
-              "BEAM_ENABLE_DRIVE must be 0 or 1");
-
-constexpr uint8_t IR_PIN = A0;
-constexpr uint8_t ENA = 5;
-constexpr uint8_t IN1 = 22;
-constexpr uint8_t IN2 = 23;
-constexpr int8_t DIRECTION_SIGN = +1;
-constexpr uint8_t ENCODER_A = 2;
-constexpr uint8_t ENCODER_B = 3;
-constexpr int16_t COUNTS_PER_REV = 600;
-
-beam::Controller controller(BEAM_ENABLE_DRIVE == 1);
-volatile int16_t encoderCount = 0;
-int16_t encoderZero = 0;
-uint32_t lastSampleUs = 0;
-
-void encoderEdge() {
-  // One A rising edge, B high means positive.
-  // The encoder is used only for relative angle telemetry.
-  int16_t next = encoderCount + (digitalRead(ENCODER_B) == HIGH ? 1 : -1);
-  if (next >= COUNTS_PER_REV || next <= -COUNTS_PER_REV) next = 0;
-  encoderCount = next;
-}
-
-void disableDriver() {
-  analogWrite(ENA, 0);
-  digitalWrite(IN1, LOW);
-  digitalWrite(IN2, LOW);
-}
-
-void applyDuty(int16_t duty) {
-#if BEAM_ENABLE_DRIVE
-  if (duty != 0 && duty >= -beam::PWM_CAP && duty <= beam::PWM_CAP) {
-    const bool forward = DIRECTION_SIGN * duty > 0;
-    digitalWrite(IN1, forward ? HIGH : LOW);
-    digitalWrite(IN2, forward ? LOW : HIGH);
-    analogWrite(ENA, duty > 0 ? duty : -duty);
-    return;
-  }
-#else
-  (void)duty;
-#endif
-  disableDriver();
-}
-
-beam::Command readCommand() {
-  // Consume at most one serial buffer. A stop overrides any arm request.
-  beam::Command command = beam::Command::None;
-  for (uint8_t i = 0; i < 64 && Serial.available(); ++i) {
-    const int c = Serial.read();
-    if (c == '\r' || c == '\n') continue;
-    if (c == 'a' && command == beam::Command::None) {
-      command = beam::Command::Arm;
-    } else {
-      command = beam::Command::Stop;  // 'x' or unexpected input
-    }
-  }
-  return command;
-}
-
-void reportSample(uint16_t raw, const beam::Sample& sample) {
-  // Every tenth tick, skip the line if the serial buffer is busy.
-  static uint8_t tick = 0;
-  if (++tick < 10 && sample.status == beam::Status::Ready) return;
-  tick = 0;
-  if (Serial.availableForWrite() < 58) return;
-  noInterrupts();
-  int16_t count = encoderCount - encoderZero;
-  interrupts();
-  count %= COUNTS_PER_REV;
-  Serial.print(raw);
-  Serial.print(',');
-  if (sample.status == beam::Status::Ready) {
-    Serial.print(sample.position, 5);
-    Serial.print(',');
-    Serial.print(sample.velocity, 4);
-    Serial.print(F(",ready"));
-  } else if (sample.status == beam::Status::SensorFault) {
-    Serial.print(F(",,,sensor"));
-  } else if (sample.status == beam::Status::TimingFault) {
-    Serial.print(F(",,,timing"));
-  } else {
-    Serial.print(F(",,,priming"));
-  }
-  Serial.print(',');
-  Serial.print(count * 360.0f / COUNTS_PER_REV, 1);
-  Serial.print(',');
-  Serial.print(sample.requested);
-  Serial.print(',');
-  Serial.print(sample.applied);
-  Serial.print(',');
-  Serial.println(controller.armed() ? 1 : 0);
-}
+// Arduino Mega | Reconstructed ball-and-beam controller.
+// The Serial Monitor shows the requested PWM. The driver stays disabled.
+const int enablePin = 5;            // L298N ENA, jumper removed
+const float target = 0.070f;        // metres
+const uint32_t sampleUs = 10000;    // 100 Hz
 
 void setup() {
-  pinMode(ENA, OUTPUT);
-  pinMode(IN1, OUTPUT);
-  pinMode(IN2, OUTPUT);
-  disableDriver();
-  pinMode(IR_PIN, INPUT);
-  pinMode(ENCODER_A, INPUT_PULLUP);
-  pinMode(ENCODER_B, INPUT_PULLUP);
-  attachInterrupt(digitalPinToInterrupt(ENCODER_A), encoderEdge, RISING);
-  noInterrupts();
-  encoderZero = encoderCount;
-  interrupts();
+  digitalWrite(enablePin, LOW);
+  pinMode(enablePin, OUTPUT);
   Serial.begin(115200);
-#if BEAM_ENABLE_DRIVE
-  Serial.println(F("# Bench mode. a = arm for 1 s, x = stop"));
-#else
-  Serial.println(F("# Telemetry only. Motor drive disabled."));
-#endif
-  Serial.println(F("raw,x_m,v_m_s,status,angle_deg,request_pwm,applied_pwm,armed"));
-  lastSampleUs = micros();
+}
+
+int motorRequest(float error, float velocity) {
+  // Ignore small velocity estimates and stop when the ball is close and slow.
+  if (fabsf(velocity) < 0.010f) {
+    if (fabsf(error) < 0.018f) return 0;
+    velocity = 0;
+  }
+
+  // Use gentler gains within 50 mm. The velocity term brakes a fast approach.
+  bool nearTarget = fabsf(error) <= 0.050f;
+  float kp = nearTarget ? 1.5f : 2.5f;
+  float kd = nearTarget ? 4.0f : 5.0f;
+  float command = kp * error - kd * velocity;
+
+  if (fabsf(command) < 0.04f) return 0;
+  if (command >  0.70f) command =  0.70f;
+  if (command < -0.70f) command = -0.70f;
+  return int(command * 255);        // Sign gives the direction
 }
 
 void loop() {
-  const uint32_t nowUs = micros();
-  if (nowUs - lastSampleUs < beam::PERIOD_US) return;
-  lastSampleUs = nowUs;
-  const beam::Command command = readCommand();
-  const uint16_t raw = analogRead(IR_PIN);  // one reading per tick
-  const beam::Sample sample = controller.update(raw, nowUs, command);
-  applyDuty(sample.applied);
-  reportSample(raw, sample);
+  static uint32_t lastUs = 0;
+  static float filtered = 0, previous = 0;
+  static bool first = true;
+
+  uint32_t now = micros();
+  uint32_t elapsed = now - lastUs;
+  if (elapsed < sampleUs) return;
+  lastUs = now;
+  if (elapsed > 15000) first = true;  // Skip the derivative after a missed sample
+
+  int raw = analogRead(A0);
+  if (raw < 290 || raw > 570) {
+    first = true;
+    Serial.println("sensor fault");
+    return;
+  }
+
+  // Convert the filtered IR reading to metres using the measured calibration.
+  filtered = first ? raw : (raw + filtered) / 2.0f;
+  float position = 0.37478f - 0.0006576f * filtered;
+  if (position < 0) position = 0;
+  float velocity = first ? 0 : (position - previous) / 0.010f;
+  int pwm = first ? 0 : motorRequest(target - position, velocity);
+  previous = position;
+  first = false;
+
+  Serial.print(position, 5);
+  Serial.print(',');
+  Serial.print(velocity, 5);
+  Serial.print(',');
+  Serial.println(pwm);
 }

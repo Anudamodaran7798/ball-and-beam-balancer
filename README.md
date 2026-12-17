@@ -1,35 +1,41 @@
 # Ball-and-Beam Balancer
 
-On our NYU prototype the ball kept overshooting the 70 mm target. I integrated the position sensor, Arduino Mega and linear actuator, then tuned two sets of PD gains so the beam would make smaller corrections near the target.
+The ball kept overshooting the 70 mm target on our NYU prototype. I calibrated the infrared sensor, connected the Arduino Mega to a linear actuator and tuned two sets of PD gains so the beam made smaller corrections near the target.
 
-[Arduino Mega sketch](BallAndBeam/BallAndBeam.ino) · [Control law](BallAndBeam/BeamControl.h) · [Watch the prototype](https://anu-kumarakurup-robotics.mortyyy.chatgpt.site/#project-beam) · [Project brief](https://anu-kumarakurup-robotics.mortyyy.chatgpt.site/files/ball-and-beam-balancer.pdf)
+[Arduino Mega sketch](BallAndBeam/BallAndBeam.ino) · [Watch the prototype](https://anu-kumarakurup-robotics.mortyyy.chatgpt.site/#project-beam) · [Wiring diagram](electrical-path.png) · [Project brief](https://anu-kumarakurup-robotics.mortyyy.chatgpt.site/files/ball-and-beam-balancer.pdf)
 
 <img src="preview.jpg" alt="Orange ball on the pivoting beam during a bench test" width="420">
 
-## When the gains change
+## Braking before the target
 
-Every 10 ms the controller blends the latest infrared reading with the previous filtered value in equal parts. I calibrated the sensor with `x = 0.37478 − 0.0006576 × filteredADC` in meters. The controller estimates velocity from consecutive positions. The pivot encoder records angle separately.
+Every 10 ms the controller averages the new reading with the previous filtered value. My calibration converts that reading to metres using `x = 0.37478 − 0.0006576 × filteredADC`. The change in position over one sample gives the ball’s velocity.
 
-| Absolute distance from the target | Kp | Kd |
+| Distance from the target | Kp | Kd |
 | --- | ---: | ---: |
 | 50 mm or less | 1.5 | 4.0 |
 | Over 50 mm | 2.5 | 5.0 |
 
-At 40 mm from the target the controller uses the lower gains. If the ball is still moving fast as it crosses the target, the velocity term can request braking. The controller stops inside 18 mm when speed is below 10 mm/s. It also suppresses commands smaller than 0.04 in magnitude and limits demand to ±0.70.
+At the target the position error is zero, but a moving ball still needs braking. The velocity term supplies that correction. Inside 18 mm the controller requests a stop when the ball is moving slower than 10 mm/s.
 
-## Read the serial trace
+Open [BallAndBeam.ino](BallAndBeam/BallAndBeam.ino) on its own. This sketch reconstructs the loop from our December 2025 project code and notes. At 115200 baud it prints position (m), velocity (m/s) and the signed PWM request. The motor enable stays low.
 
-Open `BallAndBeam/BallAndBeam.ino` with its header alongside it. The sketch reconstructs the December 2025 controller from the project code and notes. The Sharp sensor uses A0, the L298N uses D5 for PWM and D22/D23 for direction, and the encoder uses D2/D3.
+<details>
+<summary>Hardware, bench sketch and tests</summary>
 
-At 115200 baud compare `request_pwm` with `applied_pwm`. **Drive is disabled by default.** The optional bench mode adds a one-second arm window, a 64/255 output cap and an idle cycle before reversal. Those checks are new. Verify polarity, calibration, independent travel limits and a power cutoff before any powered test.
+The Sharp sensor feeds A0. The L298N uses D5 for enable with its jumper removed and D22/D23 for direction. The pivot encoder on D2/D3 measures beam angle separately.
 
 ![Electrical path from infrared sensor through the Arduino and H-bridge to the actuator](electrical-path.png)
 
-## Run the tests without hardware
+The separate [bench sketch](bench/BallAndBeamBench/BallAndBeamBench.ino) includes the encoder and prints both requested and applied PWM. Drive is disabled by default. The one-second arm window, 64/255 output cap and pause before reversal were added during reconstruction. Verify polarity, calibration, independent travel limits and a power cutoff before any powered test.
+
+Run these tests from the project root with simulated inputs.
 
 ```sh
+g++ -std=c++11 tests/example_test.cpp -o /tmp/beam-example && /tmp/beam-example
 g++ -std=c++11 tests/control_test.cpp -o /tmp/beam-monitor && /tmp/beam-monitor
 g++ -std=c++11 -DBEAM_ENABLE_DRIVE=1 tests/control_test.cpp -o /tmp/beam-bench && /tmp/beam-bench
 ```
 
-The [tests](tests/control_test.cpp) exercise the sketch with simulated inputs. [gain_schedule.py](gain_schedule.py) isolates the P and D terms using the [team report’s gains](gains.csv).
+[gain_schedule.py](gain_schedule.py) isolates the P and D terms using the [team report’s gains](gains.csv).
+
+</details>

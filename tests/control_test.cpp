@@ -41,7 +41,7 @@ struct MockSerial {
   template <class T> void println(T) {}
 } Serial;
 
-#include "../BallAndBeam/BallAndBeam.ino"
+#include "../bench/BallAndBeamBench/BallAndBeamBench.ino"
 
 using beam::Command;
 using beam::Status;
