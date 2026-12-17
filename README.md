@@ -4,7 +4,9 @@ The ball kept overshooting the 70 mm target on our NYU prototype. I calibrated t
 
 [Arduino Mega sketch](BallAndBeam/BallAndBeam.ino) · [Watch the prototype](https://anu-kumarakurup-robotics.mortyyy.chatgpt.site/#project-beam) · [Wiring diagram](electrical-path.png) · [Project brief](https://anu-kumarakurup-robotics.mortyyy.chatgpt.site/files/ball-and-beam-balancer.pdf)
 
-<img src="preview.jpg" alt="Orange ball on the pivoting beam during a bench test" width="420">
+<img src="demo.gif" alt="Pushing the ball off target and watching the controller bring it back" width="360">
+
+*Knocking the ball off target. The controller pulls it back toward the 70 mm setpoint.*
 
 ## Braking before the target
 
